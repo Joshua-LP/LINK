@@ -1,0 +1,24 @@
+# Dependencias
+node_modules/
+package-lock.json
+
+# Archivos de entorno
+.env
+
+# Credenciales (NO subir a GitHub)
+credentials.json
+
+# Sesión de WhatsApp
+auth/
+
+# Estado local
+sellers-state.json
+deploy-info.txt
+
+# Logs
+*.log
+npm-debug.log*
+
+# Sistema operativo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: bot-leads-panel
+    runtime: node
+    env: node
+    buildCommand: npm install
+    startCommand: node bot.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MASTER_SHEET_ID
+        sync: false
+      - key: SELLER_VILMA_SHEET_ID
+        sync: false
+      - key: SELLER_CINTHYA_SHEET_ID
+        sync: false
+      - key: SELLER_MAGALY_SHEET_ID
+        sync: false
+      - key: SELLER_LAURA_SHEET_ID
+        sync: false
+      - key: SELLER_CARLOS_SHEET_ID
+        sync: false
+      - key: SELLER_VIDAL_SHEET_ID
+        sync: false
+      - key: SELLER_JUAN_SHEET_ID
+        sync: false

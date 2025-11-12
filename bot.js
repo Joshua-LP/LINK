@@ -193,114 +193,123 @@ h1{text-align:center;color:#667eea;margin-bottom:20px}
 </ol>
 </div>
 
-<button class="btn btn-danger" onclick="reset()" style="width:100%">🔄 Resetear Conexión y Generar Nuevo QR</button>
+<div class="card">
+<h2>👥 Vendedores</h2>
+<div class="sellers" id="sellers-list">Cargando...</div>
 </div>
 
-<div class="card">
-<h3>👥 Gestión de Vendedores</h3>
-<div class="sellers" id="sellers">Cargando vendedores...</div>
+<div style="text-align:center">
+<button class="btn btn-danger" onclick="resetAuth()">🔄 Resetear Autenticación</button>
+</div>
 </div>
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const socket=io();
+const socket = io()
+socket.on('qr', (data) => {
+    document.getElementById('qr').innerHTML = '<img src="'+data+'" style="max-width:300px">'
+    document.getElementById('status').className = 'status waiting'
+    document.getElementById('status').textContent = '⏳ Escanea el código QR para conectar'
+})
+socket.on('connected', () => {
+    document.getElementById('status').className = 'status connected'
+    document.getElementById('status').textContent = '✅ Conectado y listo para recibir leads'
+    document.getElementById('qr').innerHTML = '✅ Bot conectado exitosamente'
+})
+socket.on('disconnected', () => {
+    document.getElementById('status').className = 'status waiting'
+    document.getElementById('status').textContent = '⏳ Reconectando...'
+})
 
-socket.on("qr",q=>{
-    document.getElementById("qr").innerHTML='<img src="'+q+'" style="max-width:300px;border:3px solid #25D366;border-radius:10px">';
-    document.getElementById("status").innerHTML='� Escanea el código QR con WhatsApp';
-    document.getElementById("status").className='status waiting';
-});
-
-socket.on("connected",()=>{
-    document.getElementById("qr").innerHTML="<h2 style='color:#28a745'>✅ Conectado</h2>";
-    document.getElementById("status").innerHTML='✅ Bot conectado y operativo';
-    document.getElementById("status").className='status connected';
-});
-
-socket.on("disconnected",()=>{
-    document.getElementById("status").innerHTML='❌ Desconectado - Reconectando...';
-    document.getElementById("status").className='status waiting';
-});
-
-socket.on("seller-status-changed",()=>loadSellers());
-
-async function loadSellers(){
-    try{
-        const r=await fetch("/api/sellers");
-        const s=await r.json();
-        let html='';
-        s.forEach(v=>{
-            const schedClass=v.isInSchedule?'badge-active':'badge-inactive';
-            const schedText=v.isInSchedule?'✅ EN HORARIO':'⏰ FUERA';
-            html+='<div class="seller-item">' +
-                '<div class="seller-info">' +
-                    '<span class="seller-name">' + v.name + '</span>' +
-                    '<span class="seller-schedule">📅 ' + v.schedule + ' <span class="badge ' + schedClass + '">' + schedText + '</span></span>' +
-                '</div>' +
-                '<button class="btn-toggle ' + (v.active?'active':'inactive') + '" onclick="toggle(\'' + v.name + '\')">' +
-                    (v.active?'✅ Activo':'❌ Inactivo') +
-                '</button>' +
-            '</div>';
-        });
-        document.getElementById("sellers").innerHTML=html;
-    }catch(e){}
+async function loadSellers() {
+    const res = await fetch('/api/sellers')
+    const sellers = await res.json()
+    const html = sellers.map(s => {
+        const inSchedule = s.isInSchedule ? '✅' : '🕐'
+        const scheduleText = s.schedule === '24/7' ? '24/7' : s.schedule
+        return `
+            <div class="seller-item">
+                <div class="seller-info">
+                    <span class="seller-name">${s.name}</span>
+                    <span class="seller-schedule">${inSchedule} ${scheduleText}</span>
+                </div>
+                <button class="btn-toggle ${s.active?'active':'inactive'}" onclick="toggleSeller('${s.name}')">
+                    ${s.active?'✅ ACTIVO':'❌ INACTIVO'}
+                </button>
+            </div>
+        `
+    }).join('')
+    document.getElementById('sellers-list').innerHTML = html
 }
 
-async function toggle(name){
-    await fetch("/api/sellers/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});
+async function toggleSeller(name) {
+    await fetch('/api/sellers/toggle', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name})
+    })
+    loadSellers()
 }
 
-async function reset(){
-    if(confirm("⚠️ Esto eliminará la sesión actual y generará un nuevo código QR. ¿Continuar?")){
-        await fetch("/api/reset-auth",{method:"POST"});
-        alert("✅ Reseteo completo. Recargando en 3 segundos...");
-        setTimeout(()=>location.reload(),3000);
+async function resetAuth() {
+    if (confirm('¿Seguro que quieres resetear la autenticación? Tendrás que escanear el QR nuevamente.')) {
+        await fetch('/api/reset-auth', {method: 'POST'})
+        alert('✅ Autenticación reseteada. El bot se reiniciará.')
     }
 }
 
-loadSellers();
-setInterval(loadSellers,30000);
+loadSellers()
+setInterval(loadSellers, 5000)
 </script>
 </body></html>`)
 })
 
 const PORT = process.env.PORT || 8000
-server.listen(PORT, () => {
-    console.log(`🌐 Servidor web iniciado en puerto ${PORT}`)
-    console.log(`📊 Panel de control: ${process.env.RENDER ? process.env.RENDER_EXTERNAL_URL : `http://localhost:${PORT}`}`)
-    console.log(`👥 Vendedores cargados: ${sellers.length}`)
-    sellers.forEach(s => {
-        const status = s.active ? "✅" : "❌"
-        const sheet = s.sheetId ? "✅" : "❌"
-        console.log(`   ${status} ${s.name.padEnd(20)} | Hoja: ${sheet} | Horario: ${s.schedule}`)
-    })
+server.listen(PORT, '0.0.0.0', () => {
+    console.log(`🌐 Panel disponible en: http://0.0.0.0:${PORT}`)
 })
 
-server.on('error', (error) => {
-    if (error.code === 'EADDRINUSE') {
-        console.error(`❌ Error: Puerto ${PORT} ya está en uso`)
-        console.error(`   Ejecuta: Get-Process -Name node | Stop-Process -Force`)
-        process.exit(1)
-    } else {
-        console.error(`❌ Error en servidor:`, error.message)
+function normalizePhoneNumber(raw) {
+    if (!raw) {
+        console.log(`   ⚠️ Número vacío o nulo`)
+        return null
     }
-})
+    
+    let clean = raw.toString().replace(/\D/g, "")
+    console.log(`   🔍 Limpiando: "${raw}" -> "${clean}"`)
+    
+    if (!clean || clean.length === 0) {
+        console.log(`   ⚠️ Sin dígitos después de limpiar`)
+        return null
+    }
+    
+    // Eliminar código de país 51 si está presente
+    if (clean.startsWith("51") && clean.length > 9) {
+        console.log(`   🔍 Removiendo código 51: "${clean}" -> "${clean.substring(2)}"`)
+        clean = clean.substring(2)
+    }
+    
+    // Si el número es muy largo, tomar los últimos 9 dígitos
+    if (clean.length > 9) {
+        console.log(`   🔍 Tomando últimos 9 dígitos: "${clean}" -> "${clean.slice(-9)}"`)
+        clean = clean.slice(-9)
+    }
+    
+    // Validar longitud mínima
+    if (clean.length < 7) {
+        console.log(`   ❌ Número muy corto: ${clean.length} dígitos`)
+        return null
+    }
+    
+    console.log(`   ✅ Normalizado final: "${clean}"`)
+    return clean
+}
 
-// Funciones de Google Sheets
 async function appendRow(sheetId, values) {
     try {
-        // Validar que el número de teléfono (segundo valor) esté limpio
-        if (values[1]) {
-            const cleanPhone = normalizePhoneNumber(values[1])
-            if (!cleanPhone) {
-                console.log(`❌ No se puede guardar: número inválido "${values[1]}"`)
-                return
-            }
-            values[1] = cleanPhone // Asegurar que se guarde limpio
-        }
-        
-        console.log(`💾 Guardando en Sheets: ${JSON.stringify(values)}`)
+        console.log(`      💾 Guardando en hoja: ${sheetId.substring(0, 15)}...`)
+        console.log(`      📝 Valores: [${values.map(v => `"${v}"`).join(', ')}]`)
         
         await sheets.spreadsheets.values.append({
             spreadsheetId: sheetId,
@@ -308,52 +317,43 @@ async function appendRow(sheetId, values) {
             valueInputOption: "RAW",
             requestBody: { values: [values] }
         })
-        console.log(`✅ Guardado exitoso en hoja: ${sheetId.substring(0, 10)}...`)
+        
+        console.log(`      ✅ Guardado exitoso`)
+        return true
     } catch (error) {
-        console.error(`❌ Error guardando en Sheets: ${error.message}`)
-        console.error(`   SheetId: ${sheetId}`)
-        console.error(`   Values: ${JSON.stringify(values)}`)
+        console.error(`      ❌ Error: ${error.message}`)
+        if (error.response) {
+            console.error(`      📋 Detalles: ${JSON.stringify(error.response.data)}`)
+        }
+        return false
     }
 }
 
-function normalizePhoneNumber(raw) {
-    if (!raw) return null
-    
-    // Remover TODOS los caracteres no numéricos (incluyendo "p:", "+", espacios, etc)
-    let clean = raw.toString().replace(/\D/g, "")
-    
-    // Si está vacío, retornar null
-    if (!clean || clean.length === 0) {
-        console.log(`⚠️ Número vacío después de limpiar: "${raw}"`)
+async function findAssignedSeller(phone) {
+    try {
+        const response = await sheets.spreadsheets.values.get({
+            spreadsheetId: process.env.MASTER_SHEET_ID,
+            range: "A:D",
+        })
+        
+        const rows = response.data.values || []
+        for (const row of rows) {
+            if (row[1] === phone) {
+                return row[3] || null
+            }
+        }
+        return null
+    } catch (error) {
+        console.error(`❌ Error buscando en hoja maestra: ${error.message}`)
         return null
     }
-    
-    // Si empieza con código de país 51 (Perú), removerlo
-    if (clean.startsWith("51") && clean.length > 9) {
-        clean = clean.substring(2)
-        console.log(`🇵🇪 Removido código país: ${raw} → ${clean}`)
-    }
-    
-    // Si tiene más de 9 dígitos, tomar solo los últimos 9
-    if (clean.length > 9) {
-        clean = clean.slice(-9)
-        console.log(`✂️ Ajustado a 9 dígitos: ${clean}`)
-    }
-    
-    // Validar longitud mínima (7 dígitos para números válidos en Perú)
-    if (clean.length < 7) {
-        console.log(`❌ Número muy corto: "${clean}" (${clean.length} dígitos)`)
-        return null
-    }
-    
-    return clean
 }
-
-// FUNCIÓN REMOVIDA: Ya no verificamos duplicados
-// async function findAssignedSeller(phone) { ... }
 
 function getNextActiveSeller() {
     const active = sellers.filter(s => s.active && s.sheetId && isSellerInSchedule(s))
+    console.log(`   👥 Vendedores disponibles: ${active.length}/${sellers.length}`)
+    active.forEach(s => console.log(`      - ${s.name} (${s.schedule})`))
+    
     if (active.length === 0) return null
     let attempts = 0
     while (attempts < sellers.length) {
@@ -437,75 +437,125 @@ async function startBot() {
             }
         })
 
-        sock.ev.on("messages.upsert", async ({ messages }) => {
-            console.log(`\n🔔 EVENTO DE MENSAJE DETECTADO`)
-            console.log(`   Conectado: ${isConnected}`)
-            console.log(`   Total mensajes: ${messages.length}`)
+        // ============================================================
+        // CORRECCIÓN PRINCIPAL: MEJORADO EL MANEJO DE MENSAJES
+        // ============================================================
+        sock.ev.on("messages.upsert", async ({ messages, type }) => {
+            console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
+            console.log(`🔔 EVENTO: messages.upsert`)
+            console.log(`   Tipo: ${type}`)
+            console.log(`   Cantidad: ${messages.length}`)
+            console.log(`   Conectado: ${isConnected ? '✅' : '❌'}`)
             
             if (!isConnected) {
-                console.log(`   ⚠️ Bot no conectado, ignorando mensaje`)
+                console.log(`   ⚠️ Bot no conectado - IGNORANDO`)
+                console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
                 return
             }
             
-            const msg = messages[0]
-            console.log(`   De mí: ${msg.key.fromMe}`)
-            console.log(`   RemoteJid: ${msg.key.remoteJid}`)
-            
-            if (!msg.key.fromMe && msg.key.remoteJid?.includes("@s.whatsapp.net") && !msg.key.remoteJid.includes("@g.us")) {
-                const rawPhone = msg.key.remoteJid.split("@")[0]
-                
-                console.log(`\n📱 NUEVO MENSAJE RECIBIDO`)
-                console.log(`   Número RAW: "${rawPhone}"`)
-                
-                if (rawPhone.length < 7 || rawPhone.length > 15) {
-                    console.log(`   ❌ Longitud inválida: ${rawPhone.length} caracteres`)
-                    return
-                }
-                
-                const phone = normalizePhoneNumber(rawPhone)
-                if (!phone) {
-                    console.log(`   ❌ Normalización falló`)
-                    return
-                }
-                
-                console.log(`   ✅ Normalizado: "${phone}"`)
-                
-                // REMOVIDO: Ya no verificamos duplicados, registramos TODOS los mensajes
-                // let existing = await findAssignedSeller(phone)
-                // if (existing) {
-                //     console.log(`   ⚠️ YA ASIGNADO a ${existing} - IGNORADO`)
-                //     return
-                // }
-
-                const seller = getNextActiveSeller()
-                if (!seller) {
-                    console.error(`   ❌ No hay vendedores disponibles`)
-                    return
-                }
-                
-                console.log(`   🎯 ASIGNANDO A: ${seller.name}`)
-
-                const name = msg.pushName || "Desconocido"
-                const date = new Date().toLocaleDateString("es-PE", {
-                    day: "2-digit", month: "2-digit", year: "numeric"
-                })
-                
-                console.log(`   📝 Nombre: "${name}"`)
-                console.log(`   📅 Fecha: ${date}`)
-                
+            for (const msg of messages) {
                 try {
-                    // Guardar en hoja MAESTRA (con vendedor asignado)
-                    console.log(`   💾 Guardando en hoja MAESTRA...`)
-                    await appendRow(process.env.MASTER_SHEET_ID, [date, phone, name, seller.name, "WhatsApp"])
+                    // Información detallada del mensaje
+                    console.log(`\n   📩 Analizando mensaje:`)
+                    console.log(`      FromMe: ${msg.key.fromMe}`)
+                    console.log(`      RemoteJid: ${msg.key.remoteJid}`)
+                    console.log(`      MessageType: ${Object.keys(msg.message || {})}`)
+                    console.log(`      PushName: ${msg.pushName || 'Sin nombre'}`)
                     
-                    // Guardar en hoja del vendedor (SIN columna de vendedor, ya que es su propia hoja)
-                    console.log(`   💾 Guardando en hoja de ${seller.name}...`)
-                    await appendRow(seller.sheetId, [date, phone, name, "WhatsApp", "", "Se contacto WhatsApp"])
+                    // CORRECCIÓN: Verificaciones más permisivas
+                    // 1. No debe ser de nosotros mismos
+                    if (msg.key.fromMe) {
+                        console.log(`      ⏭️ Mensaje propio - IGNORADO`)
+                        continue
+                    }
                     
-                    console.log(`   ✅✅✅ LEAD GUARDADO EXITOSAMENTE EN AMBAS HOJAS`)
-                    console.log(`   ========================================\n`)
+                    // 2. Debe tener un remoteJid válido
+                    if (!msg.key.remoteJid) {
+                        console.log(`      ⚠️ Sin remoteJid - IGNORADO`)
+                        continue
+                    }
                     
-                    // Emitir evento para el panel web
+                    // 3. Debe ser de un chat individual (no grupos)
+                    const isGroup = msg.key.remoteJid.includes("@g.us")
+                    const isStatus = msg.key.remoteJid === "status@broadcast"
+                    const isBroadcast = msg.key.remoteJid.includes("@broadcast")
+                    
+                    console.log(`      Es Grupo: ${isGroup}`)
+                    console.log(`      Es Estado: ${isStatus}`)
+                    console.log(`      Es Broadcast: ${isBroadcast}`)
+                    
+                    if (isGroup || isStatus || isBroadcast) {
+                        console.log(`      ⏭️ No es chat individual - IGNORADO`)
+                        continue
+                    }
+                    
+                    // 4. Extraer número de teléfono
+                    const rawPhone = msg.key.remoteJid.split("@")[0]
+                    console.log(`      📱 Número RAW: "${rawPhone}"`)
+                    
+                    // Validación básica de longitud
+                    if (!rawPhone || rawPhone.length < 7 || rawPhone.length > 15) {
+                        console.log(`      ❌ Longitud inválida: ${rawPhone?.length || 0} dígitos`)
+                        continue
+                    }
+                    
+                    // 5. Normalizar teléfono
+                    const phone = normalizePhoneNumber(rawPhone)
+                    if (!phone) {
+                        console.log(`      ❌ No se pudo normalizar el número`)
+                        continue
+                    }
+                    
+                    console.log(`\n   ✅ MENSAJE VÁLIDO - PROCESANDO`)
+                    console.log(`      Teléfono: ${phone}`)
+                    console.log(`      Nombre: ${msg.pushName || 'Desconocido'}`)
+
+                    // 6. Asignar vendedor
+                    const seller = getNextActiveSeller()
+                    if (!seller) {
+                        console.error(`      ❌ No hay vendedores disponibles`)
+                        continue
+                    }
+                    
+                    console.log(`      🎯 Asignado a: ${seller.name}`)
+
+                    // 7. Preparar datos
+                    const name = msg.pushName || "Desconocido"
+                    const date = new Date().toLocaleDateString("es-PE", {
+                        day: "2-digit", 
+                        month: "2-digit", 
+                        year: "numeric"
+                    })
+                    
+                    console.log(`\n   💾 GUARDANDO EN GOOGLE SHEETS:`)
+                    
+                    // 8. Guardar en hoja MAESTRA
+                    const masterSuccess = await appendRow(
+                        process.env.MASTER_SHEET_ID, 
+                        [date, phone, name, seller.name, "WhatsApp"]
+                    )
+                    
+                    if (!masterSuccess) {
+                        console.error(`      ❌ FALLO en hoja maestra`)
+                        continue
+                    }
+                    
+                    // 9. Guardar en hoja del vendedor
+                    const sellerSuccess = await appendRow(
+                        seller.sheetId, 
+                        [date, phone, name, "WhatsApp", "", "Se contacto WhatsApp"]
+                    )
+                    
+                    if (!sellerSuccess) {
+                        console.error(`      ❌ FALLO en hoja de ${seller.name}`)
+                        continue
+                    }
+                    
+                    console.log(`\n   ✅✅✅ LEAD GUARDADO EXITOSAMENTE`)
+                    console.log(`      📊 Maestra: ✅`)
+                    console.log(`      📊 ${seller.name}: ✅`)
+                    
+                    // 10. Notificar al panel web
                     io.emit("new-lead", {
                         date,
                         phone,
@@ -515,10 +565,13 @@ async function startBot() {
                     })
                     
                 } catch (error) {
-                    console.error(`   ❌ ERROR AL GUARDAR: ${error.message}`)
-                    console.error(`   ========================================\n`)
+                    console.error(`\n   ❌ ERROR PROCESANDO MENSAJE:`)
+                    console.error(`      ${error.message}`)
+                    console.error(`      Stack: ${error.stack}`)
                 }
             }
+            
+            console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
         })
 
         sock.ev.on("creds.update", saveCreds)
@@ -536,6 +589,7 @@ console.log("📲 Escanea el código QR para conectar\n")
 // Manejadores globales de errores para evitar que el proceso termine
 process.on('uncaughtException', (error) => {
     console.error('❌ Error no capturado:', error.message)
+    console.error('Stack:', error.stack)
     // No terminar el proceso, solo registrar el error
 })
 

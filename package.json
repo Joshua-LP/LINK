@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node bot.js",
-    "dev": "nodemon bot.js"
+    "dev": "nodemon bot.js",
+    "panel": "node abrir-bot.js"
   },
   "keywords": ["whatsapp", "bot", "leads", "google-sheets"],
   "author": "",

@@ -349,22 +349,8 @@ function normalizePhoneNumber(raw) {
     return clean
 }
 
-async function findAssignedSeller(phone) {
-    try {
-        const r = await sheets.spreadsheets.values.get({
-            spreadsheetId: process.env.MASTER_SHEET_ID,
-            range: "A:E"
-        })
-        const rows = r.data.values
-        if (!rows) return null
-        for (let i = rows.length - 1; i >= 0; i--) {
-            if (rows[i][1] && normalizePhoneNumber(rows[i][1]) === phone) return rows[i][3]
-        }
-        return null
-    } catch (err) {
-        return null
-    }
-}
+// FUNCIÓN REMOVIDA: Ya no verificamos duplicados
+// async function findAssignedSeller(phone) { ... }
 
 function getNextActiveSeller() {
     const active = sellers.filter(s => s.active && s.sheetId && isSellerInSchedule(s))
@@ -452,8 +438,19 @@ async function startBot() {
         })
 
         sock.ev.on("messages.upsert", async ({ messages }) => {
-            if (!isConnected) return
+            console.log(`\n🔔 EVENTO DE MENSAJE DETECTADO`)
+            console.log(`   Conectado: ${isConnected}`)
+            console.log(`   Total mensajes: ${messages.length}`)
+            
+            if (!isConnected) {
+                console.log(`   ⚠️ Bot no conectado, ignorando mensaje`)
+                return
+            }
+            
             const msg = messages[0]
+            console.log(`   De mí: ${msg.key.fromMe}`)
+            console.log(`   RemoteJid: ${msg.key.remoteJid}`)
+            
             if (!msg.key.fromMe && msg.key.remoteJid?.includes("@s.whatsapp.net") && !msg.key.remoteJid.includes("@g.us")) {
                 const rawPhone = msg.key.remoteJid.split("@")[0]
                 
@@ -473,11 +470,12 @@ async function startBot() {
                 
                 console.log(`   ✅ Normalizado: "${phone}"`)
                 
-                let existing = await findAssignedSeller(phone)
-                if (existing) {
-                    console.log(`   ⚠️ YA ASIGNADO a ${existing} - IGNORADO`)
-                    return
-                }
+                // REMOVIDO: Ya no verificamos duplicados, registramos TODOS los mensajes
+                // let existing = await findAssignedSeller(phone)
+                // if (existing) {
+                //     console.log(`   ⚠️ YA ASIGNADO a ${existing} - IGNORADO`)
+                //     return
+                // }
 
                 const seller = getNextActiveSeller()
                 if (!seller) {

@@ -496,13 +496,15 @@ async function startBot() {
                 console.log(`   📅 Fecha: ${date}`)
                 
                 try {
+                    // Guardar en hoja MAESTRA (con vendedor asignado)
                     console.log(`   💾 Guardando en hoja MAESTRA...`)
                     await appendRow(process.env.MASTER_SHEET_ID, [date, phone, name, seller.name, "WhatsApp"])
                     
+                    // Guardar en hoja del vendedor (SIN columna de vendedor, ya que es su propia hoja)
                     console.log(`   💾 Guardando en hoja de ${seller.name}...`)
-                    await appendRow(seller.sheetId, [date, phone, name, "WhatsApp"])
+                    await appendRow(seller.sheetId, [date, phone, name, "WhatsApp", "", "Se contacto WhatsApp"])
                     
-                    console.log(`   ✅✅✅ LEAD GUARDADO EXITOSAMENTE`)
+                    console.log(`   ✅✅✅ LEAD GUARDADO EXITOSAMENTE EN AMBAS HOJAS`)
                     console.log(`   ========================================\n`)
                     
                     // Emitir evento para el panel web

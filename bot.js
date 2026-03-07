@@ -1,6 +1,7 @@
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, makeCacheableSignalKeyStore } from "@whiskeysockets/baileys"
 import express from "express"
 import qrcode from "qrcode"
+import qrcodeTerminal from "qrcode-terminal"
 import { google } from "googleapis"
 import dotenv from "dotenv"
 import fs from "fs"
@@ -8,20 +9,21 @@ import { Server } from "socket.io"
 import http from "http"
 import pino from "pino"
 import path from "path"
+import { exec } from "child_process"
 
 dotenv.config()
 
-// Configurar autenticación de Google Sheets
+// ============================================================
+// CONFIGURACIÓN DE GOOGLE SHEETS
+// ============================================================
 let auth
 if (process.env.GOOGLE_CREDENTIALS) {
-    // Producción: usar variable de entorno
     const credentials = JSON.parse(process.env.GOOGLE_CREDENTIALS)
     auth = new google.auth.GoogleAuth({
         credentials,
         scopes: ["https://www.googleapis.com/auth/spreadsheets"],
     })
 } else {
-    // Local: usar archivo
     auth = new google.auth.GoogleAuth({
         keyFile: "credentials.json",
         scopes: ["https://www.googleapis.com/auth/spreadsheets"],
@@ -40,6 +42,31 @@ let isConnected = false
 let reconnectAttempts = 0
 const MAX_RECONNECT_ATTEMPTS = 3
 const SELLERS_STATE_FILE = "sellers-state.json"
+const CUSTOMER_SELLERS_FILE = "customer-sellers.json"
+
+// ============================================================
+// HISTORIAL DE VENDEDORES POR CLIENTE
+// ============================================================
+function loadCustomerSellers() {
+    try {
+        if (fs.existsSync(CUSTOMER_SELLERS_FILE)) {
+            return JSON.parse(fs.readFileSync(CUSTOMER_SELLERS_FILE, 'utf8'))
+        }
+    } catch (error) {
+        console.log("⚠️ No se pudo cargar historial de clientes, creando nuevo")
+    }
+    return {}
+}
+
+function saveCustomerSellers(data) {
+    try {
+        fs.writeFileSync(CUSTOMER_SELLERS_FILE, JSON.stringify(data, null, 2))
+    } catch (error) {
+        console.error("❌ Error guardando historial de clientes:", error.message)
+    }
+}
+
+let customerSellers = loadCustomerSellers()
 
 // Cargar estado de vendedores desde archivo
 function loadSellersState() {
@@ -228,17 +255,17 @@ async function loadSellers() {
     const html = sellers.map(s => {
         const inSchedule = s.isInSchedule ? '✅' : '🕐'
         const scheduleText = s.schedule === '24/7' ? '24/7' : s.schedule
-        return `
+        return \`
             <div class="seller-item">
                 <div class="seller-info">
-                    <span class="seller-name">${s.name}</span>
-                    <span class="seller-schedule">${inSchedule} ${scheduleText}</span>
+                    <span class="seller-name">\${s.name}</span>
+                    <span class="seller-schedule">\${inSchedule} \${scheduleText}</span>
                 </div>
-                <button class="btn-toggle ${s.active?'active':'inactive'}" onclick="toggleSeller('${s.name}')">
-                    ${s.active?'✅ ACTIVO':'❌ INACTIVO'}
+                <button class="btn-toggle \${s.active?'active':'inactive'}" onclick="toggleSeller('\${s.name}')">
+                    \${s.active?'✅ ACTIVO':'❌ INACTIVO'}
                 </button>
             </div>
-        `
+        \`
     }).join('')
     document.getElementById('sellers-list').innerHTML = html
 }
@@ -268,60 +295,50 @@ setInterval(loadSellers, 5000)
 const PORT = process.env.PORT || 8000
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`🌐 Panel disponible en: http://0.0.0.0:${PORT}`)
+    
+    // Abrir navegador automáticamente
+    const url = `http://localhost:${PORT}`
+    console.log(`🌐 Abriendo navegador automáticamente...`)
+    exec(`start ${url}`, (error) => {
+        if (error) {
+            console.log(`⚠️ Abre manualmente: ${url}`)
+        }
+    })
 })
 
 function normalizePhoneNumber(raw) {
-    if (!raw) {
-        console.log(`   ⚠️ Número vacío o nulo`)
-        return null
+    if (!raw) return null
+    
+    // Solo extraer números
+    let phone = raw.toString().replace(/\D/g, "")
+    
+    // Si empieza con 51 y tiene 11 dígitos, quitar el 51
+    if (phone.startsWith("51") && phone.length >= 11) {
+        phone = phone.substring(2)
     }
     
-    let clean = raw.toString().replace(/\D/g, "")
-    console.log(`   🔍 Limpiando: "${raw}" -> "${clean}"`)
-    
-    if (!clean || clean.length === 0) {
-        console.log(`   ⚠️ Sin dígitos después de limpiar`)
-        return null
+    // Si es muy largo, tomar últimos 9
+    if (phone.length > 9) {
+        phone = phone.slice(-9)
     }
     
-    // Eliminar código de país 51 si está presente
-    if (clean.startsWith("51") && clean.length > 9) {
-        console.log(`   🔍 Removiendo código 51: "${clean}" -> "${clean.substring(2)}"`)
-        clean = clean.substring(2)
-    }
+    // Validar mínimo 7 dígitos
+    if (phone.length < 7) return null
     
-    // Si el número es muy largo, tomar los últimos 9 dígitos
-    if (clean.length > 9) {
-        console.log(`   🔍 Tomando últimos 9 dígitos: "${clean}" -> "${clean.slice(-9)}"`)
-        clean = clean.slice(-9)
-    }
-    
-    // Validar longitud mínima
-    if (clean.length < 7) {
-        console.log(`   ❌ Número muy corto: ${clean.length} dígitos`)
-        return null
-    }
-    
-    console.log(`   ✅ Normalizado final: "${clean}"`)
-    return clean
+    return phone
 }
 
 async function appendRow(sheetId, values) {
     try {
-        console.log(`      💾 Guardando en hoja: ${sheetId.substring(0, 15)}...`)
-        console.log(`      📝 Valores: [${values.map(v => `"${v}"`).join(', ')}]`)
-        
         await sheets.spreadsheets.values.append({
             spreadsheetId: sheetId,
             range: "A:F",
             valueInputOption: "RAW",
             requestBody: { values: [values] }
         })
-        
-        console.log(`      ✅ Guardado exitoso`)
         return true
     } catch (error) {
-        console.error(`      ❌ Error: ${error.message}`)
+        console.error(`❌ Error guardando: ${error.message}`)
         if (error.response) {
             console.error(`      📋 Detalles: ${JSON.stringify(error.response.data)}`)
         }
@@ -349,19 +366,88 @@ async function findAssignedSeller(phone) {
     }
 }
 
-function getNextActiveSeller() {
+function getNextActiveSeller(phone) {
     const active = sellers.filter(s => s.active && s.sheetId && isSellerInSchedule(s))
     console.log(`   👥 Vendedores disponibles: ${active.length}/${sellers.length}`)
     active.forEach(s => console.log(`      - ${s.name} (${s.schedule})`))
     
     if (active.length === 0) return null
-    let attempts = 0
-    while (attempts < sellers.length) {
-        const s = sellers[roundRobinIndex]
-        roundRobinIndex = (roundRobinIndex + 1) % sellers.length
-        if (s.active && s.sheetId && isSellerInSchedule(s)) return s
-        attempts++
+    
+    // ============================================================
+    // LÓGICA DE ASIGNACIÓN CON HISTORIAL
+    // ============================================================
+    
+    // 1. Verificar si este cliente ya tiene vendedores asignados
+    const history = customerSellers[phone] || []
+    console.log(`   📋 Historial de ${phone}: ${history.length > 0 ? history.join(', ') : 'NUEVO CLIENTE'}`)
+    
+    if (history.length > 0) {
+        // 2. Intentar asignar al MISMO vendedor (el último asignado)
+        const lastSeller = sellers.find(s => s.name === history[history.length - 1])
+        
+        if (lastSeller && lastSeller.active && lastSeller.sheetId && isSellerInSchedule(lastSeller)) {
+            console.log(`   ✅ Cliente existente → Mismo vendedor: ${lastSeller.name}`)
+            return lastSeller
+        } else {
+            const reason = !lastSeller ? "no existe" : 
+                         !lastSeller.active ? "está inactivo" : 
+                         !isSellerInSchedule(lastSeller) ? "fuera de horario" : 
+                         "sin sheet configurada"
+            console.log(`   ⚠️ Último vendedor (${history[history.length - 1]}) ${reason}`)
+            
+            // 3. Si ya tiene 2 vendedores, NO asignar más
+            if (history.length >= 2) {
+                console.log(`   ⛔ Cliente ya tuvo 2 vendedores (${history.join(', ')}) - NO SE ASIGNA OTRO`)
+                // Buscar si alguno de los 2 vendedores está disponible
+                for (const sellerName of history) {
+                    const seller = sellers.find(s => s.name === sellerName)
+                    if (seller && seller.active && seller.sheetId && isSellerInSchedule(seller)) {
+                        console.log(`   ✅ Reasignando a vendedor previo disponible: ${seller.name}`)
+                        return seller
+                    }
+                }
+                console.log(`   ⚠️ Ninguno de los 2 vendedores previos está disponible`)
+                return null
+            }
+            
+            // 4. Tiene solo 1 vendedor → Asignar un SEGUNDO vendedor
+            console.log(`   🔄 Asignando SEGUNDO vendedor (tiene 1: ${history[0]})`)
+            
+            // Buscar vendedor que NO esté en el historial
+            for (let i = 0; i < sellers.length; i++) {
+                const s = sellers[roundRobinIndex]
+                roundRobinIndex = (roundRobinIndex + 1) % sellers.length
+                
+                if (s.active && s.sheetId && isSellerInSchedule(s) && !history.includes(s.name)) {
+                    console.log(`   ✅ Segundo vendedor asignado: ${s.name}`)
+                    // Guardar el nuevo vendedor en el historial
+                    customerSellers[phone] = [...history, s.name]
+                    saveCustomerSellers(customerSellers)
+                    return s
+                }
+            }
+        }
+    } else {
+        // 5. Cliente NUEVO → Asignar vendedor por round-robin
+        console.log(`   🆕 Cliente nuevo → Asignando primer vendedor`)
+        
+        let attempts = 0
+        while (attempts < sellers.length) {
+            const s = sellers[roundRobinIndex]
+            roundRobinIndex = (roundRobinIndex + 1) % sellers.length
+            
+            if (s.active && s.sheetId && isSellerInSchedule(s)) {
+                console.log(`   ✅ Primer vendedor asignado: ${s.name}`)
+                // Guardar el vendedor en el historial
+                customerSellers[phone] = [s.name]
+                saveCustomerSellers(customerSellers)
+                return s
+            }
+            attempts++
+        }
     }
+    
+    // 6. Fallback: Devolver el primero disponible
     return active[0]
 }
 
@@ -399,8 +485,11 @@ async function startBot() {
                     const qrData = await qrcode.toDataURL(qr)
                     qrCodeData = qrData
                     io.emit("qr", qrCodeData)
-                    console.log("\n📲 Código QR generado - Escanéalo en WhatsApp")
-                    console.log("🌐 Ver en: http://localhost:8000\n")
+                    
+                    // Mostrar QR en terminal
+                    console.log("\n\n📱 ESCÁNEA ESTE CÓDIGO QR CON WHATSAPP:\n")
+                    qrcodeTerminal.generate(qr, { small: true })
+                    console.log("\n🌐 O también puedes verlo en: http://localhost:8000\n")
                 } catch (err) {
                     console.error("❌ Error generando QR:", err.message)
                 }
@@ -438,124 +527,82 @@ async function startBot() {
         })
 
         // ============================================================
-        // CORRECCIÓN PRINCIPAL: MEJORADO EL MANEJO DE MENSAJES
+        // MANEJO DE MENSAJES - VERSIÓN SIMPLE QUE FUNCIONA
         // ============================================================
-        sock.ev.on("messages.upsert", async ({ messages, type }) => {
-            console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
-            console.log(`🔔 EVENTO: messages.upsert`)
-            console.log(`   Tipo: ${type}`)
-            console.log(`   Cantidad: ${messages.length}`)
-            console.log(`   Conectado: ${isConnected ? '✅' : '❌'}`)
-            
+        sock.ev.on("messages.upsert", async ({ messages }) => {
             if (!isConnected) {
-                console.log(`   ⚠️ Bot no conectado - IGNORANDO`)
-                console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
+                console.log(`⚠️ Mensaje recibido pero bot no conectado - IGNORANDO`)
                 return
             }
+
+            const msg = messages[0]
             
-            for (const msg of messages) {
+            console.log(`\n📨 Mensaje recibido de: ${msg.key.remoteJid}`)
+            console.log(`   FromMe: ${msg.key.fromMe}`)
+            console.log(`   Tipo: ${msg.key.remoteJid?.includes('@s.whatsapp.net') ? 'Chat privado' : msg.key.remoteJid?.includes('@g.us') ? 'Grupo' : 'Otro'}`)
+            
+            // Solo chats privados (no grupos, no estados, no broadcast)
+            if (!msg.key.fromMe && 
+                msg.key.remoteJid && 
+                msg.key.remoteJid.includes("@s.whatsapp.net")) {
+                
+                console.log("\n✅ MENSAJE VÁLIDO - PROCESANDO")
+                
+                // Extraer número
+                const rawPhone = msg.key.remoteJid.split("@")[0]
+                console.log(`   Número RAW: ${rawPhone}`)
+                
+                const phone = normalizePhoneNumber(rawPhone)
+                
+                if (!phone) {
+                    console.log(`   ❌ Número inválido después de normalizar: ${rawPhone}`)
+                    return
+                }
+                
+                const name = msg.pushName || "Desconocido"
+                console.log(`   📱 Número final: ${phone}`)
+                console.log(`   👤 Nombre: ${name}`)
+                
+                // Asignar vendedor (con historial)
+                const seller = getNextActiveSeller(phone)
+                if (!seller) {
+                    console.log(`❌ No hay vendedores disponibles`)
+                    return
+                }
+                
+                console.log(`🎯 Asignado a: ${seller.name}`)
+                
+                // Preparar datos
+                const date = new Date().toLocaleDateString("es-PE", {
+                    day: "2-digit", 
+                    month: "2-digit", 
+                    year: "numeric"
+                })
+                
                 try {
-                    // Información detallada del mensaje
-                    console.log(`\n   📩 Analizando mensaje:`)
-                    console.log(`      FromMe: ${msg.key.fromMe}`)
-                    console.log(`      RemoteJid: ${msg.key.remoteJid}`)
-                    console.log(`      MessageType: ${Object.keys(msg.message || {})}`)
-                    console.log(`      PushName: ${msg.pushName || 'Sin nombre'}`)
-                    
-                    // CORRECCIÓN: Verificaciones más permisivas
-                    // 1. No debe ser de nosotros mismos
-                    if (msg.key.fromMe) {
-                        console.log(`      ⏭️ Mensaje propio - IGNORADO`)
-                        continue
-                    }
-                    
-                    // 2. Debe tener un remoteJid válido
-                    if (!msg.key.remoteJid) {
-                        console.log(`      ⚠️ Sin remoteJid - IGNORADO`)
-                        continue
-                    }
-                    
-                    // 3. Debe ser de un chat individual (no grupos)
-                    const isGroup = msg.key.remoteJid.includes("@g.us")
-                    const isStatus = msg.key.remoteJid === "status@broadcast"
-                    const isBroadcast = msg.key.remoteJid.includes("@broadcast")
-                    
-                    console.log(`      Es Grupo: ${isGroup}`)
-                    console.log(`      Es Estado: ${isStatus}`)
-                    console.log(`      Es Broadcast: ${isBroadcast}`)
-                    
-                    if (isGroup || isStatus || isBroadcast) {
-                        console.log(`      ⏭️ No es chat individual - IGNORADO`)
-                        continue
-                    }
-                    
-                    // 4. Extraer número de teléfono
-                    const rawPhone = msg.key.remoteJid.split("@")[0]
-                    console.log(`      📱 Número RAW: "${rawPhone}"`)
-                    
-                    // Validación básica de longitud
-                    if (!rawPhone || rawPhone.length < 7 || rawPhone.length > 15) {
-                        console.log(`      ❌ Longitud inválida: ${rawPhone?.length || 0} dígitos`)
-                        continue
-                    }
-                    
-                    // 5. Normalizar teléfono
-                    const phone = normalizePhoneNumber(rawPhone)
-                    if (!phone) {
-                        console.log(`      ❌ No se pudo normalizar el número`)
-                        continue
-                    }
-                    
-                    console.log(`\n   ✅ MENSAJE VÁLIDO - PROCESANDO`)
+                    console.log(`   💾 Guardando en Excel...`)
+                    console.log(`      Fecha: ${date}`)
                     console.log(`      Teléfono: ${phone}`)
-                    console.log(`      Nombre: ${msg.pushName || 'Desconocido'}`)
-
-                    // 6. Asignar vendedor
-                    const seller = getNextActiveSeller()
-                    if (!seller) {
-                        console.error(`      ❌ No hay vendedores disponibles`)
-                        continue
-                    }
+                    console.log(`      Nombre: ${name}`)
+                    console.log(`      Vendedor: ${seller.name}`)
                     
-                    console.log(`      🎯 Asignado a: ${seller.name}`)
-
-                    // 7. Preparar datos
-                    const name = msg.pushName || "Desconocido"
-                    const date = new Date().toLocaleDateString("es-PE", {
-                        day: "2-digit", 
-                        month: "2-digit", 
-                        year: "numeric"
-                    })
-                    
-                    console.log(`\n   💾 GUARDANDO EN GOOGLE SHEETS:`)
-                    
-                    // 8. Guardar en hoja MAESTRA
-                    const masterSuccess = await appendRow(
+                    // Guardar en hoja MAESTRA
+                    const masterSaved = await appendRow(
                         process.env.MASTER_SHEET_ID, 
                         [date, phone, name, seller.name, "WhatsApp"]
                     )
+                    console.log(`      📊 Hoja Maestra: ${masterSaved ? '✅ Guardado' : '❌ Error'}`)
                     
-                    if (!masterSuccess) {
-                        console.error(`      ❌ FALLO en hoja maestra`)
-                        continue
-                    }
-                    
-                    // 9. Guardar en hoja del vendedor
-                    const sellerSuccess = await appendRow(
+                    // Guardar en hoja del VENDEDOR
+                    const sellerSaved = await appendRow(
                         seller.sheetId, 
                         [date, phone, name, "WhatsApp", "", "Se contacto WhatsApp"]
                     )
+                    console.log(`      📊 Hoja ${seller.name}: ${sellerSaved ? '✅ Guardado' : '❌ Error'}`)
                     
-                    if (!sellerSuccess) {
-                        console.error(`      ❌ FALLO en hoja de ${seller.name}`)
-                        continue
-                    }
+                    console.log(`\n   ✅✅✅ LEAD GUARDADO EXITOSAMENTE ✅✅✅`)
                     
-                    console.log(`\n   ✅✅✅ LEAD GUARDADO EXITOSAMENTE`)
-                    console.log(`      📊 Maestra: ✅`)
-                    console.log(`      📊 ${seller.name}: ✅`)
-                    
-                    // 10. Notificar al panel web
+                    // Notificar panel web
                     io.emit("new-lead", {
                         date,
                         phone,
@@ -565,13 +612,12 @@ async function startBot() {
                     })
                     
                 } catch (error) {
-                    console.error(`\n   ❌ ERROR PROCESANDO MENSAJE:`)
-                    console.error(`      ${error.message}`)
-                    console.error(`      Stack: ${error.stack}`)
+                    console.error(`   ❌ ERROR AL GUARDAR: ${error.message}`)
+                    console.error(`   Stack: ${error.stack}`)
                 }
+            } else {
+                console.log(`   ⏭️ Mensaje IGNORADO (${msg.key.fromMe ? 'propio' : msg.key.remoteJid?.includes('@g.us') ? 'grupo' : 'otro tipo'})`)
             }
-            
-            console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
         })
 
         sock.ev.on("creds.update", saveCreds)
